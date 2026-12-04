@@ -2199,6 +2199,7 @@ function damageMob(mob, amount, dirX, dirZ, byPeer){
     } else {
       loot.forEach(function(t){ spawnDrop(t, mob.x, mob.y+0.6, mob.z); });
       if(hostile) recordKill();
+      if(mob.boss) unlockAch("boss");
     }
     removeMob(mob);
   }
@@ -3629,8 +3630,44 @@ var saveTimer = null, saving = false, statsDirty = false;
 
 function cleanCount(v){ return (typeof v === "number" && isFinite(v) && v >= 0) ? Math.min(1000000, Math.floor(v)) : 0; }
 
+/* achievements: each unlocks once, shows a toast, counts in the stats pill and is saved with the player */
+var ACH = [
+  {id:"night",   label:"Survivor \u2014 reach day 2",         test:function(){ return dayNumber >= 2; }},
+  {id:"week",    label:"Veteran \u2014 reach day 7",          test:function(){ return dayNumber >= 7; }},
+  {id:"gold",    label:"Gold Rush \u2014 find gold",          test:function(){ return inventory.gold > 0; }},
+  {id:"diamond", label:"Diamonds! \u2014 find a diamond",     test:function(){ return inventory.diamond > 0; }},
+  {id:"emerald", label:"Green Gem \u2014 find an emerald",    test:function(){ return inventory.emerald > 0; }},
+  {id:"pick",    label:"Deep Miner \u2014 diamond pickaxe",   test:function(){ return pickTier >= 4; }},
+  {id:"armor",   label:"Armoured \u2014 diamond armour",      test:function(){ return armorTier >= 2; }},
+  {id:"blood",   label:"First Blood \u2014 defeat an enemy",  test:function(){ return stats.kills >= 1; }},
+  {id:"hunter",  label:"Monster Hunter \u2014 25 kills",      test:function(){ return stats.kills >= 25; }},
+  {id:"builder", label:"Builder \u2014 place 100 blocks",     test:function(){ return stats.built >= 100; }},
+  {id:"farmer",  label:"Farmer \u2014 harvest wheat",         test:function(){ return food.wheat > 0; }},
+  {id:"angler",  label:"Angler \u2014 catch a fish",          test:function(){ return food.fish > 0; }},
+  {id:"dreams",  label:"Sweet Dreams \u2014 own a bed",       test:function(){ return inventory.bed > 0; }},
+  {id:"sailor",  label:"Sailor \u2014 own a boat",            test:function(){ return inventory.boat > 0; }},
+  {id:"charm",   label:"Lucky \u2014 craft an Emerald Charm", test:function(){ return inventory.charm > 0; }},
+  {id:"boss",    label:"Warden Slayer \u2014 defeat the Night Warden", test:null}
+];
+var achDone = {}, achT = 0;
+function unlockAch(id, quiet){
+  if(achDone[id]) return;
+  for(var i=0; i<ACH.length; i++) if(ACH[i].id === id){
+    achDone[id] = true;
+    if(!quiet){ showToast("\u2605 Achievement: " + ACH[i].label); sfx.play("pickup"); }
+    updateMyStats(); scheduleSave();
+    return;
+  }
+}
+function checkAchievements(dt){
+  achT -= dt;
+  if(achT > 0) return;
+  achT = 1;
+  for(var i=0; i<ACH.length; i++) if(!achDone[ACH[i].id] && ACH[i].test && ACH[i].test()){ unlockAch(ACH[i].id); break; }   // one per second, so toasts do not pile up
+}
+function achCount(){ return Object.keys(achDone).length; }
 function updateMyStats(){
-  myStatsEl.textContent = "Kills " + stats.kills + " \u00b7 Built " + stats.built;
+  myStatsEl.textContent = "Kills " + stats.kills + " \u00b7 Built " + stats.built + " \u00b7 \u2605 " + achCount() + "/" + ACH.length;
   myStatsEl.hidden = false;
 }
 function statsChanged(){
@@ -3779,6 +3816,7 @@ chatInputEl.addEventListener("keydown", function(e){
         stats.built += cleanCount(md.built);
       }
       statsLoaded = true;
+      ACH.forEach(function(a){ if(a.test && a.test()) achDone[a.id] = true; });   // kills restored from the shared score are not new achievements
       updateMyStats();
       scheduleSave();
     }catch(e){}
@@ -3806,6 +3844,7 @@ chatInputEl.addEventListener("keydown", function(e){
       if(!isFiniteNum(d.x) || !isFiniteNum(d.y) || !isFiniteNum(d.z)) return;
       d.loot.slice(0,4).forEach(function(t){ if(MOB_LOOT.indexOf(t) >= 0 || t === "gold" || t === "diamond" || t === "wool" || Object.prototype.hasOwnProperty.call(FOODS, t)) spawnDrop(t, d.x, d.y+0.6, d.z); });
       if(d.k === 1) recordKill();
+      if(d.loot.indexOf("diamond") >= 0 && d.loot.indexOf("gold") >= 0) unlockAch("boss");   // only the boss drops both
     });
     net.room.on("fuse", function(msg){
       var d = msg.data;
@@ -4537,6 +4576,7 @@ function animate(){
   if(tAttackHeld || primaryHeld){ doPrimary(); updateMining(dt); } else resetMining();
   update(dt);
   updateTargetLabel(dt);
+  checkAchievements(dt);
   updateBoatMesh();
   updateFishing(dt, now);
   updatePos(dt);
@@ -4578,7 +4618,7 @@ function savePlayer(){
   try{
     localStorage.setItem(SAVE_KEY, JSON.stringify({
       inv:inventory, gear:{s:swordTier, a:armorTier, h:shieldTier, p:pickTier, pv:2}, unlocked:unlocked, arrows:arrowCount, food:food, hunger:hunger, hp:player.hp,
-      pos:[player.pos.x, player.pos.y, player.pos.z], yaw:player.yaw, pitch:player.pitch, sel:selected, bed:spawnBed, day:dayNumber
+      pos:[player.pos.x, player.pos.y, player.pos.z], yaw:player.yaw, pitch:player.pitch, sel:selected, bed:spawnBed, day:dayNumber, ach:Object.keys(achDone)
     }));
   }catch(e){}
 }
@@ -4612,6 +4652,7 @@ function savePlayer(){
   }
   if(Number.isInteger(d.day) && d.day >= 1 && d.day < 100000) dayNumber = d.day;
   if(Array.isArray(d.bed) && d.bed.length === 3 && d.bed.every(Number.isInteger)) spawnBed = d.bed;
+  if(Array.isArray(d.ach)) d.ach.slice(0, 64).forEach(function(id){ if(typeof id === "string") achDone[id] = true; });
   if(d.unlocked){ unlocked.sword = d.unlocked.sword === true; unlocked.bow = d.unlocked.bow === true; }
   arrowCount = Math.floor(num(d.arrows, 0, 9999, 0));
   if(d.food){ food.pork = Math.floor(num(d.food.pork, 0, 999, 0)); food.beef = Math.floor(num(d.food.beef, 0, 999, 0)); food.flesh = Math.floor(num(d.food.flesh, 0, 999, 0)); food.wheat = Math.floor(num(d.food.wheat, 0, 999, 0)); food.mutton = Math.floor(num(d.food.mutton, 0, 999, 0)); food.fish = Math.floor(num(d.food.fish, 0, 999, 0)); }
@@ -4627,6 +4668,7 @@ function savePlayer(){
   }
   airPeakY = player.pos.y;
   updateHotbarCounts(); updateHungerUI(); updateFoodInv(); updateGear();
+  ACH.forEach(function(a){ if(a.test && a.test()) achDone[a.id] = true; });   // an existing save does not get a toast storm
   var sel = Math.floor(num(d.sel, 0, ITEMS.length-1, 0));
   selectSlot(sel);
 })();
