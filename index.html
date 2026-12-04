@@ -2020,6 +2020,56 @@ function updateEnemyArrows(dt, now){
     if(dead || now - a.born > 3500 || a.mesh.position.y < -5){ scene.remove(a.mesh); enemyArrows.splice(i, 1); }
   }
 }
+/* bombers: fast crawlers (12 max health, a value no other mob uses) that run at you, stop, flash for 1.2 s and explode: damage only, no terrain damage. The host decides; "fuse" and "boom" events let everyone see it. */
+var BOMBER_HP = 12, BOMB_RADIUS = 3.5, BOMB_DMG = 8, FUSE_MS = 1200;
+var booms = [];
+function ensureBomber(mob){
+  if(mob.bomber || mob.boss || mob.archer || mob.kind !== "crawler" || mob.maxHealth !== BOMBER_HP) return;
+  mob.bomber = true;
+  mob.group.traverse(function(o){   // own materials so the flash does not light up other bombers
+    if(!o.isMesh) return;
+    var dark = o.material === mobHeadMat;
+    o.material = new THREE.MeshLambertMaterial({color: dark ? 0x4a2a2a : 0x34343c, emissive: 0x2a0a0a});
+    o.userData.ownMat = true;
+  });
+  mob.group.scale.set(1.12, 1.12, 1.12);
+}
+function startFuse(mob){ if(!mob.fuseStart){ mob.fuseStart = performance.now(); sfx.at("hit", mob.x, mob.y+1, mob.z); } }
+function updateBomberFx(now){
+  monsters.forEach(function(m){
+    if(!m.bomber || !m.fuseStart) return;
+    var t = now - m.fuseStart, on = Math.floor(t/90) % 2 === 0, k = 1.12 + 0.18*Math.min(1, t/FUSE_MS);
+    m.group.scale.set(k, k, k);
+    m.group.traverse(function(o){ if(o.isMesh && o.userData.ownMat && o.material.emissive) o.material.emissive.setHex(on ? 0xffffff : 0x2a0a0a); });
+  });
+}
+function boomFx(x, y, z){
+  var mesh = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), new THREE.MeshBasicMaterial({color:0xffa030, transparent:true, opacity:0.7, depthWrite:false}));
+  mesh.position.set(x, y + 0.8, z); scene.add(mesh);
+  booms.push({mesh:mesh, born:performance.now()});
+  sfx.at("boom", x, y + 0.8, z);
+}
+function updateBooms(now){
+  for(var i=booms.length-1; i>=0; i--){
+    var b = booms[i], t = (now - b.born)/450;
+    if(t >= 1){ scene.remove(b.mesh); b.mesh.geometry.dispose(); b.mesh.material.dispose(); booms.splice(i, 1); continue; }
+    var r = 0.6 + BOMB_RADIUS*t;
+    b.mesh.scale.set(r, r, r); b.mesh.material.opacity = 0.7*(1 - t);
+  }
+}
+function explodeBomber(mob, targets){
+  var x = mob.x, y = mob.y, z = mob.z;
+  targets.forEach(function(t){
+    var dx = t.x - x, dz = t.z - z, dy = (t.y === null || t.y === undefined ? y : t.y) - y, d = Math.hypot(dx, dz, dy*0.7);
+    if(d >= BOMB_RADIUS) return;
+    var amt = Math.max(1, Math.round(BOMB_DMG*(1 - d/BOMB_RADIUS)));
+    if(t.peer === null) damagePlayer(amt, dx, dz);
+    else if(net.room) net.room.emit("pdmg", {to:t.peer, amt:amt, dx:Math.round(dx*100)/100, dz:Math.round(dz*100)/100}).catch(function(){});
+  });
+  boomFx(x, y, z);
+  if(net.room) net.room.emit("boom", {x:Math.round(x*100)/100, y:Math.round(y*100)/100, z:Math.round(z*100)/100}).catch(function(){});
+  removeMob(mob);
+}
 function archerShoot(mob, tg, now){
   var ox = mob.x, oy = mob.y + 1.4, oz = mob.z;
   var ty = (tg.y === null || tg.y === undefined ? mob.y : tg.y) + 1.2;
@@ -2075,6 +2125,12 @@ function spawnMob(boss){
     var ar = createMob(nextMobId++, x, gy, z, ARCHER_HP);
     ar.dmg = 3; ar.speed *= 0.9 * df.speed;
     ensureArcher(ar);
+    return;
+  }
+  if(dayNumber >= 3 && df.nf >= 0.5 && Math.random() < 0.2 && monsters.filter(function(m){ return m.bomber; }).length < 2){
+    var bm = createMob(nextMobId++, x, gy, z, BOMBER_HP);
+    bm.dmg = 0; bm.speed *= 1.45 * df.speed;
+    ensureBomber(bm);
     return;
   }
   var mob = createMob(nextMobId++, x, gy, z, df.hp);
@@ -2179,6 +2235,7 @@ function syncMonstersFromHost(dt){
       mob.maxHealth = isFiniteNum(m[7]) && m[7] > 0 ? m[7] : Math.max(mob.maxHealth, mob.health);
       ensureBoss(mob);
       ensureArcher(mob);
+      ensureBomber(mob);
     });
     monsters.slice().forEach(function(mob){
       if(!seen[mob.id]){
@@ -2367,7 +2424,7 @@ function updateMonsters(dt, now){
     var dxp = tg ? tg.x-mob.x : 0, dzp = tg ? tg.z-mob.z : 0;
     var distToTarget = best;
     var moveX=0, moveZ=0;
-    var chaseRange = mob.cave ? 14 : (mob.archer ? 16 : 9);
+    var chaseRange = mob.cave ? 14 : (mob.archer ? 16 : (mob.bomber ? 14 : 9));
     if(tg && now >= (mob.noChaseUntil || 0) && distToTarget < chaseRange && (!mob.cave || tg.y === null || tg.y === undefined || Math.abs(tg.y - mob.y) < 6)){
       moveX = dxp/distToTarget; moveZ = dzp/distToTarget;
       if(mob.archer){   // stay at bow range: back off when close, circle when in range, close in when far
@@ -2383,6 +2440,13 @@ function updateMonsters(dt, now){
         mob.wanderTimer = 2 + Math.random()*2;
       }
       moveX = Math.cos(mob.wanderAngle); moveZ = Math.sin(mob.wanderAngle);
+    }
+    if(mob.bomber){
+      if(!mob.fuseStart && tg && distToTarget < 2.3){ startFuse(mob); if(net.room) net.room.emit("fuse", {id:mob.id}).catch(function(){}); }
+      if(mob.fuseStart){
+        moveX = moveZ = 0;   // it plants its feet and blows
+        if(now - mob.fuseStart > FUSE_MS){ explodeBomber(mob, targets); return; }
+      }
     }
     var step = mob.speed*dt, chasing = !!(moveX || moveZ) && tg && now >= (mob.noChaseUntil || 0) && distToTarget < chaseRange;
     var ngy = mobFloorAt(mob, mob.x + moveX*step, mob.z + moveZ*step);
@@ -2415,7 +2479,7 @@ function updateMonsters(dt, now){
     animateMobLimbs(mob, dt, true);
 
     if(mob.archer && tg && distToTarget < 15 && now - (mob.lastShot || 0) > 2400) archerShoot(mob, tg, now);
-    if(!mob.archer && tg && distToTarget < (mob.boss ? 2.2 : 1.15) && (tg.y === null || tg.y === undefined || Math.abs(tg.y - mob.y) < (mob.boss ? 3 : 1.8)) && now-mob.lastAttack > (mob.boss ? 1100 : 750)){
+    if(!mob.archer && !mob.bomber && tg && distToTarget < (mob.boss ? 2.2 : 1.15) && (tg.y === null || tg.y === undefined || Math.abs(tg.y - mob.y) < (mob.boss ? 3 : 1.8)) && now-mob.lastAttack > (mob.boss ? 1100 : 750)){
       mob.lastAttack = now;
       var hitDmg = mob.dmg || CRAWLER_DMG;
       if(tg.peer === null) damagePlayer(hitDmg, dxp, dzp);
@@ -3743,6 +3807,16 @@ chatInputEl.addEventListener("keydown", function(e){
       d.loot.slice(0,4).forEach(function(t){ if(MOB_LOOT.indexOf(t) >= 0 || t === "gold" || t === "diamond" || t === "wool" || Object.prototype.hasOwnProperty.call(FOODS, t)) spawnDrop(t, d.x, d.y+0.6, d.z); });
       if(d.k === 1) recordKill();
     });
+    net.room.on("fuse", function(msg){
+      var d = msg.data;
+      if(msg.isMe || msg.peer !== net.hostPeer || !d || !isFiniteNum(d.id)) return;
+      monsters.forEach(function(m){ if(m.id === d.id && m.bomber) startFuse(m); });
+    });
+    net.room.on("boom", function(msg){
+      var d = msg.data;
+      if(msg.isMe || msg.peer !== net.hostPeer || !d || ![d.x, d.y, d.z].every(isFiniteNum) || booms.length > 8) return;
+      boomFx(d.x, d.y, d.z);
+    });
     net.room.on("earrow", function(msg){
       var d = msg.data;
       if(msg.isMe || msg.peer !== net.hostPeer || !d) return;
@@ -3853,7 +3927,7 @@ function updateMinimap(now){
   }
   drops.forEach(function(d){ mmDot(d.mesh.position.x, d.mesh.position.z, 1.4, "#ffd76a"); });
   monsters.forEach(function(m){
-    if(m.kind === "crawler") mmDot(m.x, m.z, m.boss ? 4 : 2.3, m.boss ? "#a43cf0" : (m.archer ? "#f09a3c" : "#e5393a"), "rgba(0,0,0,0.6)");
+    if(m.kind === "crawler") mmDot(m.x, m.z, m.boss ? 4 : 2.3, m.boss ? "#a43cf0" : (m.archer ? "#f09a3c" : (m.bomber ? "#ffe14a" : "#e5393a")), "rgba(0,0,0,0.6)");
     else mmDot(m.x, m.z, 2, m.kind === "pig" ? "#f7a8c4" : (m.kind === "sheep" ? "#f2f2f2" : "#d1b48a"), "rgba(0,0,0,0.5)");
   });
   Object.keys(avatars).forEach(function(id){
@@ -4013,6 +4087,10 @@ var sfx = (function(){
         tone({f:b, f2:b*0.62, dur:0.16, type:"triangle", vol:0.24*k, lp:1500, dest:d});
         noise({dur:0.05, vol:0.06*k, type:"bandpass", f:900, dest:d});
       }
+    },
+    boom: function(d, v, k){
+      noise({dur:0.55, vol:0.7*k, type:"lowpass", f:1100, f2:60, attack:0.01, dest:d});
+      tone({f:110, f2:35, dur:0.5, type:"sawtooth", vol:0.35*k, lp:500, dest:d});
     },
     thunder: function(d, v, k){
       noise({dur:1.5, vol:0.55*k, type:"lowpass", f:700, f2:70, attack:0.06, dest:d});
@@ -4469,6 +4547,8 @@ function animate(){
   updateMonsters(dt, now);
   updateArrows(dt, now);
   updateEnemyArrows(dt, now);
+  updateBomberFx(now);
+  updateBooms(now);
   updateDrops(dt, now);
   updateAvatars(dt);
   updateMinimap(now);
