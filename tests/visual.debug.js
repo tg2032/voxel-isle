@@ -20,4 +20,5 @@ window.__debug={play:function(){locked=true;syncOverlay();},
  fogNow:function(){weather.timer=1e9;weather.state=4;for(var i=0;i<600;i++)updateWeather(0.1);updateSky(0);},
  bomberScene:function(x,y,z){monsters.slice().forEach(removeMob);var m=createMob(7301,x,y,z,BOMBER_HP,'crawler');m.speed=0;ensureBomber(m);m.fuseStart=performance.now()-300;var c=createMob(7302,x+3,y,z,29,'crawler');c.speed=0;},
  achBoard:function(){['gold','diamond','night','blood','dreams'].forEach(function(id){achDone[id]=true;});rankRows=[{id:'aaaa1111',kills:12,built:40}];showBoard(true);},
+ snowNow:function(){weather.timer=1e9;weather.state=5;for(var i=0;i<600;i++)updateWeather(0.1);updateSky(0);},
  freeze:function(){monsters.forEach(function(m){m.speed=0;});}};

@@ -698,11 +698,11 @@ var clockSunEl = document.getElementById("clockSun");
 var currentSunHeight = 1;
 
 /* ---------- weather ---------- */
-var WX_NAMES = ["Clear", "Cloudy", "Rain", "Thunderstorm", "Fog"];   // append only: the index is what the host sends to peers
-var WX_CLOUD = [0, 0.55, 0.85, 1, 0.6];
-var WX_RAIN  = [0, 0, 0.6, 1, 0];
-var WX_NEXT  = [[0.45,0.45,0,0,0.1], [0.3,0.2,0.4,0,0.1], [0,0.4,0.35,0.25,0], [0,0.3,0.7,0,0], [0.4,0.4,0.2,0,0]];
-var weather = { state:0, cloud:0, rain:0, fog:0, flash:0, timer:30, nextStrike:8, sfxT:0 };
+var WX_NAMES = ["Clear", "Cloudy", "Rain", "Thunderstorm", "Fog", "Snow"];   // append only: the index is what the host sends to peers
+var WX_CLOUD = [0, 0.55, 0.85, 1, 0.6, 0.7];
+var WX_RAIN  = [0, 0, 0.6, 1, 0, 0];
+var WX_NEXT  = [[0.45,0.45,0,0,0.1,0], [0.28,0.2,0.36,0,0.1,0.06], [0,0.4,0.35,0.25,0,0], [0,0.3,0.7,0,0,0], [0.4,0.4,0.2,0,0,0], [0.15,0.6,0,0,0.25,0]];
+var weather = { state:0, cloud:0, rain:0, fog:0, snow:0, flash:0, timer:30, nextStrike:8, sfxT:0 };
 var FOG_TINT = new THREE.Color();
 var SKY_GREY = new THREE.Color(0x7d8794);
 var FLASH_COL = new THREE.Color(0xf4f7ff);
@@ -744,6 +744,7 @@ function updateWeather(dt){
   weather.cloud += (WX_CLOUD[weather.state] - weather.cloud) * Math.min(1, dt*0.3);
   weather.rain  += (WX_RAIN[weather.state]  - weather.rain)  * Math.min(1, dt*0.45);
   weather.fog   += ((weather.state === 4 ? 1 : 0) - weather.fog) * Math.min(1, dt*0.4);
+  weather.snow  += ((weather.state === 5 ? 1 : 0) - weather.snow) * Math.min(1, dt*0.35);
   if(weather.state === 3 && weather.rain > 0.7){
     weather.nextStrike -= dt;
     if(weather.nextStrike <= 0){
@@ -759,6 +760,42 @@ function updateWeather(dt){
   if(shown) wxPillEl.textContent = WX_NAMES[weather.state];
 }
 
+/* snow: slow white flakes drifting around the player (no sound, no wet ground: it is purely a look) */
+var SNOW_N = 700, SNOW_BOX = 13, SNOW_H = 14;
+var snowPos = new Float32Array(SNOW_N*3), snowPhase = new Float32Array(SNOW_N);
+var snowGeo = new THREE.BufferGeometry();
+snowGeo.setAttribute("position", new THREE.BufferAttribute(snowPos, 3));
+var snowMat = new THREE.PointsMaterial({color:0xffffff, size:0.13, transparent:true, opacity:0, depthWrite:false});
+var snowPts = new THREE.Points(snowGeo, snowMat);
+snowPts.frustumCulled = false; snowPts.visible = false; scene.add(snowPts);
+var snowInit = false;
+function updateSnow(dt, now){
+  var k = weather.snow;
+  if(k < 0.02){ snowPts.visible = false; return; }
+  snowPts.visible = true;
+  var cx = player.pos.x, cy = player.pos.y, cz = player.pos.z, i;
+  if(!snowInit){
+    for(i=0; i<SNOW_N; i++){
+      snowPos[i*3] = cx + (Math.random()*2-1)*SNOW_BOX; snowPos[i*3+1] = cy - 3 + Math.random()*SNOW_H; snowPos[i*3+2] = cz + (Math.random()*2-1)*SNOW_BOX;
+      snowPhase[i] = Math.random()*6.28;
+    }
+    snowInit = true;
+  }
+  for(i=0; i<SNOW_N; i++){
+    var x = snowPos[i*3], y = snowPos[i*3+1], z = snowPos[i*3+2];
+    y -= (1.1 + (i % 5)*0.12)*dt;
+    x += Math.sin(now*0.0011 + snowPhase[i])*0.5*dt + 0.25*dt;
+    z += Math.cos(now*0.0009 + snowPhase[i])*0.4*dt;
+    if(y < cy - 4){ y += SNOW_H; x = cx + (Math.random()*2-1)*SNOW_BOX; z = cz + (Math.random()*2-1)*SNOW_BOX; }
+    else if(y > cy + SNOW_H - 4) y -= SNOW_H;
+    if(x - cx > SNOW_BOX) x -= 2*SNOW_BOX; else if(x - cx < -SNOW_BOX) x += 2*SNOW_BOX;
+    if(z - cz > SNOW_BOX) z -= 2*SNOW_BOX; else if(z - cz < -SNOW_BOX) z += 2*SNOW_BOX;
+    snowPos[i*3] = x; snowPos[i*3+1] = y; snowPos[i*3+2] = z;
+  }
+  snowGeo.setDrawRange(0, Math.floor(SNOW_N * Math.min(1, 0.2 + k)));
+  snowGeo.attributes.position.needsUpdate = true;
+  snowMat.opacity = 0.9 * Math.min(1, k*1.2);
+}
 function updateRain(dt){
   var r = weather.rain;
   if(r < 0.02){ rainLines.visible = false; return; }
@@ -850,7 +887,7 @@ function updateSky(dt){
     sky.lerp(FLASH_COL, weather.flash*0.55);
     hemiLight.intensity += weather.flash*1.4;
   }
-  var fogF = Math.max(weather.rain, cl*0.35);
+  var fogF = Math.max(weather.rain, cl*0.35, weather.snow*0.55);
   scene.fog.near = 28 - 18*fogF;
   scene.fog.far  = 70 - 30*fogF;
   if(weather.fog > 0.001){   // fog: a close, grey wall of air (grey at the sky's own brightness, so it is dark at night)
@@ -2252,7 +2289,7 @@ function syncMonstersFromHost(dt){
       }
     });
   }
-  if(pr && isFiniteNum(pr.wx)) weather.state = Math.max(0, Math.min(4, Math.round(pr.wx)));
+  if(pr && isFiniteNum(pr.wx)) weather.state = Math.max(0, Math.min(5, Math.round(pr.wx)));
   if(pr && isFiniteNum(pr.day)){
     var diff = ((pr.day - dayElapsed + DAY_LENGTH*1.5) % DAY_LENGTH) - DAY_LENGTH/2;
     if(Math.abs(diff) > 1) dayElapsed = pr.day;
@@ -4605,6 +4642,7 @@ function animate(){
   updateWeather(dt);
   updateSky(dt);
   updateRain(dt);
+  updateSnow(dt, now);
   updateMonsters(dt, now);
   updateArrows(dt, now);
   updateEnemyArrows(dt, now);
