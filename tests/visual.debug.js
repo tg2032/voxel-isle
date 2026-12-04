@@ -19,4 +19,5 @@ window.__debug={play:function(){locked=true;syncOverlay();},
  cabinView:function(){var r=worldCabins[0];player.pos.set(r[0]+0.5,r[1]+7,r[2]+9.5);player.yaw=0;player.pitch=-0.45;camera.rotation.set(-0.45,0,0,'YXZ');camera.position.set(player.pos.x,player.pos.y+player.eye,player.pos.z);camera.updateMatrixWorld(true);},
  fogNow:function(){weather.timer=1e9;weather.state=4;for(var i=0;i<600;i++)updateWeather(0.1);updateSky(0);},
  bomberScene:function(x,y,z){monsters.slice().forEach(removeMob);var m=createMob(7301,x,y,z,BOMBER_HP,'crawler');m.speed=0;ensureBomber(m);m.fuseStart=performance.now()-300;var c=createMob(7302,x+3,y,z,29,'crawler');c.speed=0;},
+ achBoard:function(){['gold','diamond','night','blood','dreams'].forEach(function(id){achDone[id]=true;});rankRows=[{id:'aaaa1111',kills:12,built:40}];showBoard(true);},
  freeze:function(){monsters.forEach(function(m){m.speed=0;});}};

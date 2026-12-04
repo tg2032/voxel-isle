@@ -5,6 +5,8 @@ const ctx=await b.newContext({viewport:{width:800,height:500}});const p=await ct
 await p.goto('file://'+path.resolve(__dirname,'ach-local.html'));await p.waitForTimeout(2500);
 const ev=(f)=>p.evaluate(f);
 await ev(()=>window.__debug.play());
+const g0=await ev(()=>window.__debug.board());check('the ranking board lists all 16 achievements, all locked at first',g0.length===16&&g0.every(x=>x.startsWith('0☆')),JSON.stringify(g0.slice(0,3)));
+await ev(()=>window.__debug.boardHide());
 check('nothing unlocked at the start',(await ev(()=>window.__debug.done())).length===0);
 check('the stats pill shows 0/16',/★ 0\/16/.test(await ev(()=>window.__debug.pill())),await ev(()=>window.__debug.pill()));
 await ev(()=>{const D=window.__debug;D.give('gold',1);D.tick();});
@@ -22,6 +24,8 @@ const done2=await ev(()=>window.__debug.done());
 check('kills, building, farming, fishing, gear and charm achievements',['blood','hunter','builder','farmer','angler','armor','pick','charm'].every(x=>done2.includes(x)),done2.join(','));
 await ev(()=>window.__debug.bossKill());
 check('defeating the Night Warden unlocks Warden Slayer',(await ev(()=>window.__debug.done())).includes('boss'));
+const g1=await ev(()=>window.__debug.board());check('the board marks unlocked achievements',g1.filter(x=>x.startsWith('1★')).length===16,JSON.stringify(g1.slice(0,3)));
+await ev(()=>window.__debug.boardHide());
 check('all 16 are possible',(await ev(()=>window.__debug.done())).length===await ev(()=>window.__debug.total()));
 check('the pill counts them',/★ 16\/16/.test(await ev(()=>window.__debug.pill())),await ev(()=>window.__debug.pill()));
 await ev(()=>window.__debug.save());await p.reload();await p.waitForTimeout(2500);
